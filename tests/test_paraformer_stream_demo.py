@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import os
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+
+from paraformer_stream_demo import (
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_MODEL_DIR,
+    DEFAULT_REMOTE_MODEL,
+    append_delta,
+    apply_proxy,
+    chunk_stride_samples,
+    ensure_model_path,
+    iter_audio_chunks,
+    normalize_proxy,
+    resolve_device,
+)
+
+
+def test_default_model_is_paraformer_streaming() -> None:
+    assert DEFAULT_REMOTE_MODEL == "paraformer-zh-streaming"
+    assert str(DEFAULT_MODEL_DIR) == "models/paraformer-zh-streaming"
+
+
+def test_ensure_model_path_returns_existing_local_path(tmp_path) -> None:
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+
+    assert ensure_model_path(str(model_dir)) == str(model_dir)
+
+
+def test_resolve_device_keeps_explicit_device() -> None:
+    assert resolve_device("mps") == "mps"
+    assert resolve_device("cpu") == "cpu"
+
+
+def test_resolve_device_auto_prefers_mps(monkeypatch) -> None:
+    fake_torch = SimpleNamespace(
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+        cuda=SimpleNamespace(is_available=lambda: True),
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    assert resolve_device("auto") == "mps"
+
+
+def test_resolve_device_auto_falls_back_to_cuda(monkeypatch) -> None:
+    fake_torch = SimpleNamespace(
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        cuda=SimpleNamespace(is_available=lambda: True),
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    assert resolve_device("auto") == "cuda:0"
+
+
+def test_default_chunk_stride_is_600ms_at_16khz() -> None:
+    assert DEFAULT_CHUNK_SIZE == [0, 10, 5]
+    assert chunk_stride_samples(DEFAULT_CHUNK_SIZE) == 9_600
+
+
+def test_normalize_proxy_defaults_to_socks5h() -> None:
+    assert normalize_proxy("127.0.0.1:10808") == "socks5h://127.0.0.1:10808"
+
+
+def test_apply_proxy_sets_uppercase_and_lowercase(monkeypatch) -> None:
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(key, raising=False)
+
+    apply_proxy("127.0.0.1:10808")
+
+    assert os.environ["HTTPS_PROXY"] == "socks5h://127.0.0.1:10808"
+    assert os.environ["https_proxy"] == "socks5h://127.0.0.1:10808"
+
+
+def test_append_delta_outputs_only_new_suffix() -> None:
+    assert append_delta("你好", "你好世界") == ("世界", "你好世界")
+    assert append_delta("你好世界", "你好世界") == ("", "你好世界")
+    assert append_delta("旧文本", "新文本") == ("新文本", "新文本")
+
+
+def test_append_delta_treats_non_prefix_streaming_text_as_next_fragment() -> None:
+    first_delta, previous = append_delta("", "你")
+    second_delta, previous = append_delta(previous, "好")
+
+    assert first_delta + second_delta == "你好"
+    assert "\n" not in first_delta + second_delta
+
+
+def test_iter_audio_chunks_pads_final_chunk() -> None:
+    audio = np.arange(10, dtype=np.float32)
+    chunks = list(iter_audio_chunks(audio, chunk_size=4))
+
+    assert len(chunks) == 3
+    assert chunks[-1].shape == (4,)
+    assert chunks[-1].tolist() == [8.0, 9.0, 0.0, 0.0]

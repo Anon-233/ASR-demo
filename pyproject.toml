@@ -1,0 +1,34 @@
+[project]
+name = "paraformer-stream-demo"
+version = "0.1.0"
+description = "Terminal realtime Chinese ASR demo using FunASR paraformer-zh-streaming."
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "funasr>=1.2.0",
+    "modelscope>=1.20.0",
+    "numba>=0.61",
+    "numpy>=1.26",
+    "requests[socks]>=2.32",
+    "sounddevice>=0.5.1",
+    "torch>=2.2",
+    "torchaudio>=2.2",
+]
+
+[project.scripts]
+asr-stream = "paraformer_stream_demo:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["paraformer_stream_demo"]
+
+[tool.setuptools.package-dir]
+"" = "src"
