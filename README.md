@@ -1,6 +1,6 @@
-# Paraformer Streaming ASR Demo
+# Streaming ASR Demo
 
-Minimal terminal realtime Chinese ASR demo using FunASR `paraformer-zh-streaming`.
+Minimal terminal realtime ASR demo with streaming transcription, optional punctuation, optional speaker labels, and a basic terminal UI.
 
 ## Setup
 
@@ -10,13 +10,17 @@ uv sync
 
 This project currently targets Python 3.14. The dependency set requires `numba>=0.61` so `llvmlite` resolves to a Python 3.14-compatible build.
 
-The default model path is local to this project:
+Model paths are local to this project:
 
 ```text
 models/paraformer-zh-streaming
+models/ct-punc
+models/cam++
 ```
 
-If that directory does not exist, the script downloads `paraformer-zh-streaming` into that project-local path. The 220M parameter count does not mean a 220MB checkpoint: the downloaded float32 `model.pt` is about 881MB, which is expected for roughly 220M parameters.
+If a default model directory does not exist, the script downloads the corresponding model into that project-local path. The ASR model's 220M parameter count does not mean a 220MB checkpoint: the downloaded float32 `model.pt` is about 881MB, which is expected for roughly 220M parameters.
+
+The current default wrappers use FunASR `paraformer-zh-streaming` for ASR, `ct-punc` for punctuation, and `cam++` embeddings for speaker labels. The wrapper classes are isolated under `src/streaming_asr/wrappers/` so these models can be replaced later without rewriting the CLI or pipeline.
 
 ## Microphone Streaming
 
@@ -51,12 +55,30 @@ Stop automatically after 10 seconds:
 uv run asr-stream --max-runtime-sec 10
 ```
 
+Enable finalized punctuation and speaker labels:
+
+```bash
+uv run asr-stream --punctuate --speaker-labels
+```
+
+Use the basic terminal UI:
+
+```bash
+uv run asr-stream --tui --punctuate --speaker-labels
+```
+
 ## File Streaming
 
 The file path must be 16 kHz mono WAV. The demo feeds it chunk by chunk through the same streaming API:
 
 ```bash
 uv run asr-stream --file speech.wav
+```
+
+Run the bundled sample through ASR, punctuation, and speaker labeling:
+
+```bash
+uv run asr-stream --file models/paraformer-zh-streaming/example/asr_example.wav --punctuate --speaker-labels
 ```
 
 ## Streaming Parameters
@@ -73,3 +95,18 @@ At 16 kHz, 9600 samples is 600 ms. You can adjust it with:
 ```bash
 uv run asr-stream --chunk-size 0,10,5 --encoder-look-back 4 --decoder-look-back 1
 ```
+
+## Architecture
+
+The code is split by responsibility:
+
+```text
+src/streaming_asr/cli.py              CLI argument parsing and command dispatch
+src/streaming_asr/pipeline.py         streaming ASR, utterance segmentation, post-processing orchestration
+src/streaming_asr/tui.py              plain output and basic terminal UI display
+src/streaming_asr/wrappers/asr.py     streaming ASR model wrapper
+src/streaming_asr/wrappers/punctuation.py
+src/streaming_asr/wrappers/speaker.py
+```
+
+`src/paraformer_stream_demo.py` and `src/streaming_asr_demo.py` are compatibility shims; new code should import from `streaming_asr`.

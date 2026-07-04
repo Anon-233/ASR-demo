@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from paraformer_stream_demo import (
+from streaming_asr.pipeline import UtteranceSegmenter
+from streaming_asr.wrappers.speaker import cosine_similarity
+from streaming_asr_demo import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_MODEL_DIR,
     DEFAULT_REMOTE_MODEL,
@@ -20,7 +22,7 @@ from paraformer_stream_demo import (
 )
 
 
-def test_default_model_is_paraformer_streaming() -> None:
+def test_default_model_is_streaming_asring() -> None:
     assert DEFAULT_REMOTE_MODEL == "paraformer-zh-streaming"
     assert str(DEFAULT_MODEL_DIR) == "models/paraformer-zh-streaming"
 
@@ -97,3 +99,19 @@ def test_iter_audio_chunks_pads_final_chunk() -> None:
     assert len(chunks) == 3
     assert chunks[-1].shape == (4,)
     assert chunks[-1].tolist() == [8.0, 9.0, 0.0, 0.0]
+
+
+def test_cosine_similarity_handles_normalized_vectors() -> None:
+    assert cosine_similarity(np.array([1.0, 0.0]), np.array([1.0, 0.0])) == 1.0
+    assert cosine_similarity(np.array([1.0, 0.0]), np.array([0.0, 1.0])) == 0.0
+
+
+def test_utterance_segmenter_finalizes_after_silence() -> None:
+    segmenter = UtteranceSegmenter(sample_rate=10, vad_rms=0.5, silence_sec=0.2, max_utterance_sec=10)
+
+    assert segmenter.accept(np.ones(3, dtype=np.float32), "你好") is None
+    segment = segmenter.accept(np.zeros(2, dtype=np.float32), "")
+
+    assert segment is not None
+    assert segment.text == "你好"
+    assert segment.audio.shape == (5,)

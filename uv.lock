@@ -616,6 +616,7 @@ wheels = [
 name = "llvmlite"
 version = "0.48.0"
 source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/dc/a0/acc8ffcd5bdc63df0097e22c719bfcd61b604358343089313a8aebbb24ab/llvmlite-0.48.0.tar.gz", hash = "sha256:543b19f9ef8f3c7c60d1468191e4ee1b1537bf9f8a3d56f64c0ddd98de92edd2", size = 184016, upload-time = "2026-07-02T20:20:05.308Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8d/8e/8170f2e0c217f88069c333d85bb976e536b332aecfcce606ddbdb249385f/llvmlite-0.48.0-cp314-cp314-macosx_12_0_arm64.whl", hash = "sha256:321f1ac39b462603f0b589751aecf2d237d056f6d005749c1752b6f23ec3f074", size = 40480650, upload-time = "2026-07-01T18:42:07.935Z" },
     { url = "https://files.pythonhosted.org/packages/d6/e1/05b50692b647cac3c18200ac485b04f342f00ed173c9cc46767274469a15/llvmlite-0.48.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:05f0103c8f2f96a37441337e3643863c01b8e83e530aff38960dcb383c54a065", size = 59890115, upload-time = "2026-07-01T18:42:17.805Z" },
@@ -1004,41 +1005,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/d7/f1/e7a6dd94a8d4a5626
 wheels = [
     { url = "https://files.pythonhosted.org/packages/df/b2/87e62e8c3e2f4b32e5fe99e0b86d576da1312593b39f47d8ceef365e95ed/packaging-26.2-py3-none-any.whl", hash = "sha256:5fc45236b9446107ff2415ce77c807cee2862cb6fac22b8a73826d0693b0980e", size = 100195, upload-time = "2026-04-24T20:15:22.081Z" },
 ]
-
-[[package]]
-name = "paraformer-stream-demo"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "funasr" },
-    { name = "modelscope" },
-    { name = "numba" },
-    { name = "numpy" },
-    { name = "requests", extra = ["socks"] },
-    { name = "sounddevice" },
-    { name = "torch" },
-    { name = "torchaudio" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "funasr", specifier = ">=1.2.0" },
-    { name = "modelscope", specifier = ">=1.20.0" },
-    { name = "numba", specifier = ">=0.61" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "requests", extras = ["socks"], specifier = ">=2.32" },
-    { name = "sounddevice", specifier = ">=0.5.1" },
-    { name = "torch", specifier = ">=2.2" },
-    { name = "torchaudio", specifier = ">=2.2" },
-]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "platformdirs"
@@ -1488,6 +1454,41 @@ sdist = { url = "https://files.pythonhosted.org/packages/66/e3/ce8d38cb2d70e05ff
 wheels = [
     { url = "https://files.pythonhosted.org/packages/34/ae/e3707f6c1bc6f7aa0df600ba8075bfb8a19252140cd595335be60e25f9ee/standard_sunau-3.13.0-py3-none-any.whl", hash = "sha256:53af624a9529c41062f4c2fd33837f297f3baa196b0cfceffea6555654602622", size = 7364, upload-time = "2024-10-30T16:01:28.003Z" },
 ]
+
+[[package]]
+name = "streaming-asr-demo"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "funasr" },
+    { name = "modelscope" },
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "requests", extra = ["socks"] },
+    { name = "sounddevice" },
+    { name = "torch" },
+    { name = "torchaudio" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "funasr", specifier = ">=1.2.0" },
+    { name = "modelscope", specifier = ">=1.20.0" },
+    { name = "numba", specifier = ">=0.61" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "requests", extras = ["socks"], specifier = ">=2.32" },
+    { name = "sounddevice", specifier = ">=0.5.1" },
+    { name = "torch", specifier = ">=2.2" },
+    { name = "torchaudio", specifier = ">=2.2" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "sympy"
