@@ -115,20 +115,26 @@ class UtteranceSegmenter:
 
 
 class AsrPipeline:
-    def __init__(self, config: StreamConfig) -> None:
+    def __init__(
+        self,
+        config: StreamConfig,
+        asr: StreamingAsrWrapper | None = None,
+        punctuation: PunctuationWrapper | None = None,
+        speaker: SpeakerWrapper | None = None,
+    ) -> None:
         self.config = config
-        self.asr = StreamingAsrWrapper(
+        self.asr = asr or StreamingAsrWrapper(
             model_path=config.model,
             device=config.device,
             chunk_size=config.resolved_chunk_size,
             encoder_chunk_look_back=config.encoder_chunk_look_back,
             decoder_chunk_look_back=config.decoder_chunk_look_back,
         )
-        self.punctuation = PunctuationWrapper(config.punc_model, config.device) if config.punctuate else None
-        self.speaker = (
-            SpeakerWrapper(config.speaker_model, config.device, config.speaker_threshold)
-            if config.speaker_labels
-            else None
+        self.punctuation = punctuation if punctuation is not None else (
+            PunctuationWrapper(config.punc_model, config.device) if config.punctuate else None
+        )
+        self.speaker = speaker if speaker is not None else (
+            SpeakerWrapper(config.speaker_model, config.device, config.speaker_threshold) if config.speaker_labels else None
         )
         self.previous_asr_text = ""
         self.segmenter = UtteranceSegmenter(
@@ -142,6 +148,8 @@ class AsrPipeline:
         text = self.asr.transcribe_chunk(chunk, is_final=is_final)
         delta, self.previous_asr_text = append_delta(self.previous_asr_text, text)
         segment = self.segmenter.accept(chunk, delta)
+        if segment and not is_final:
+            segment = self._flush_asr_boundary(chunk, segment)
         if is_final:
             segment = self.segmenter.flush() or segment
         final = self._finalize_segment(segment) if segment else None
@@ -177,6 +185,18 @@ class AsrPipeline:
         text = self.punctuation.punctuate(raw_text) if self.punctuation else raw_text
         speaker = self.speaker.identify(segment.audio) if self.speaker else None
         return FinalTranscript(text=text, raw_text=raw_text, speaker=speaker)
+
+    def _flush_asr_boundary(self, chunk: np.ndarray, segment: UtteranceSegment) -> UtteranceSegment:
+        final_text = self.asr.transcribe_chunk(np.zeros_like(chunk, dtype=np.float32), is_final=True)
+        final_delta, _ = append_delta(self.previous_asr_text, final_text)
+        self._reset_asr_stream()
+        if not final_delta:
+            return segment
+        return UtteranceSegment(text=f"{segment.text}{final_delta}", audio=segment.audio)
+
+    def _reset_asr_stream(self) -> None:
+        self.asr.reset()
+        self.previous_asr_text = ""
 
 
 def transcribe_chunks(model, chunks: list[np.ndarray], config: StreamConfig) -> str:
@@ -248,4 +268,3 @@ def stream_microphone(config: StreamConfig, input_device: int | str | None, max_
     final = pipeline.flush(stride)
     if final:
         yield "", final
-

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from streaming_asr.pipeline import UtteranceSegmenter
+from streaming_asr.pipeline import AsrPipeline, StreamConfig, UtteranceSegmenter
 from streaming_asr.wrappers.speaker import cosine_similarity
 from streaming_asr_demo import (
     DEFAULT_CHUNK_SIZE,
@@ -115,3 +115,40 @@ def test_utterance_segmenter_finalizes_after_silence() -> None:
     assert segment is not None
     assert segment.text == "你好"
     assert segment.audio.shape == (5,)
+
+
+def test_pipeline_flushes_asr_before_finalizing_utterance_boundary() -> None:
+    class DelayedFinalAsr:
+        def __init__(self) -> None:
+            self.calls: list[bool] = []
+            self.reset_called = False
+
+        def transcribe_chunk(self, chunk, is_final: bool = False) -> str:
+            del chunk
+            self.calls.append(is_final)
+            if is_final:
+                return "下一行"
+            return "下一" if len(self.calls) == 1 else ""
+
+        def reset(self) -> None:
+            self.reset_called = True
+
+    asr = DelayedFinalAsr()
+    config = StreamConfig(
+        model="unused",
+        device="cpu",
+        sample_rate=10,
+        vad_rms=0.5,
+        silence_sec=0.2,
+        max_utterance_sec=10,
+    )
+    pipeline = AsrPipeline(config, asr=asr)
+
+    _, first_final = pipeline.process_chunk(np.ones(3, dtype=np.float32))
+    _, second_final = pipeline.process_chunk(np.zeros(2, dtype=np.float32))
+
+    assert first_final is None
+    assert second_final is not None
+    assert second_final.raw_text == "下一行"
+    assert asr.calls == [False, False, True]
+    assert asr.reset_called is True
