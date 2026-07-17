@@ -149,7 +149,8 @@ class AsrPipeline:
         delta, self.previous_asr_text = append_delta(self.previous_asr_text, text)
         segment = self.segmenter.accept(chunk, delta)
         if segment and not is_final:
-            segment = self._flush_asr_boundary(chunk, segment)
+            segment, boundary_delta = self._flush_asr_boundary(chunk, segment)
+            delta += boundary_delta
         if is_final:
             segment = self.segmenter.flush() or segment
         final = self._finalize_segment(segment) if segment else None
@@ -186,13 +187,13 @@ class AsrPipeline:
         speaker = self.speaker.identify(segment.audio) if self.speaker else None
         return FinalTranscript(text=text, raw_text=raw_text, speaker=speaker)
 
-    def _flush_asr_boundary(self, chunk: np.ndarray, segment: UtteranceSegment) -> UtteranceSegment:
+    def _flush_asr_boundary(self, chunk: np.ndarray, segment: UtteranceSegment) -> tuple[UtteranceSegment, str]:
         final_text = self.asr.transcribe_chunk(np.zeros_like(chunk, dtype=np.float32), is_final=True)
         final_delta, _ = append_delta(self.previous_asr_text, final_text)
         self._reset_asr_stream()
         if not final_delta:
-            return segment
-        return UtteranceSegment(text=f"{segment.text}{final_delta}", audio=segment.audio)
+            return segment, ""
+        return UtteranceSegment(text=f"{segment.text}{final_delta}", audio=segment.audio), final_delta
 
     def _reset_asr_stream(self) -> None:
         self.asr.reset()
@@ -200,9 +201,26 @@ class AsrPipeline:
 
 
 def transcribe_chunks(model, chunks: list[np.ndarray], config: StreamConfig) -> str:
-    del model
-    pipeline = AsrPipeline(config)
-    return "".join(final.text for final in pipeline.transcribe_file(np.concatenate(chunks)))
+    previous = ""
+    text = ""
+    cache: dict = {}
+    for index, chunk in enumerate(chunks):
+        is_final = index == len(chunks) - 1
+        if hasattr(model, "transcribe_chunk"):
+            current = model.transcribe_chunk(chunk, is_final=is_final)
+        else:
+            result = model.generate(
+                input=chunk,
+                cache=cache,
+                is_final=is_final,
+                chunk_size=config.resolved_chunk_size,
+                encoder_chunk_look_back=config.encoder_chunk_look_back,
+                decoder_chunk_look_back=config.decoder_chunk_look_back,
+            )
+            current = str(result[0].get("text", "")) if result else ""
+        delta, previous = append_delta(previous, current)
+        text += delta
+    return text
 
 
 def run_file_pipeline(config: StreamConfig, path: str) -> list[FinalTranscript]:

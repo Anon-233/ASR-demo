@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -21,8 +22,12 @@ class SpeakerWrapper:
     device: str = "cpu"
     threshold: float = 0.45
     profiles: list[SpeakerProfile] = field(default_factory=list)
+    model: Any | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        if self.model is not None:
+            return
+
         from funasr import AutoModel
 
         with suppress_model_startup_noise():
@@ -36,7 +41,7 @@ class SpeakerWrapper:
     def identify(self, audio: np.ndarray) -> str:
         embedding = self._embedding(audio)
         if embedding is None:
-            return self._fallback_label()
+            return "unknown"
 
         if not self.profiles:
             label = "speaker0"
@@ -70,11 +75,6 @@ class SpeakerWrapper:
         if norm == 0:
             return None
         return embedding / norm
-
-    def _fallback_label(self) -> str:
-        if self.profiles:
-            return self.profiles[-1].label
-        return "speaker0"
 
     @staticmethod
     def _update_profile(profile: SpeakerProfile, embedding: np.ndarray) -> None:

@@ -10,6 +10,7 @@ from streaming_asr.constants import (
     DEFAULT_SAMPLE_RATE,
 )
 from streaming_asr.pipeline import AsrPipeline, StreamConfig, run_file_pipeline, stream_microphone, transcribe_chunks
+from streaming_asr.tui import PlainDisplay
 from streaming_asr.utils import (
     append_delta,
     apply_proxy,
@@ -35,8 +36,18 @@ def create_model(config: StreamConfig) -> StreamingAsrWrapper:
 
 
 def generate_text(model: StreamingAsrWrapper, chunk, cache: dict, is_final: bool, config: StreamConfig) -> str:
-    del cache, config
-    return model.transcribe_chunk(chunk, is_final=is_final)
+    underlying = getattr(model, "model", model)
+    result = underlying.generate(
+        input=chunk,
+        cache=cache,
+        is_final=is_final,
+        chunk_size=config.resolved_chunk_size,
+        encoder_chunk_look_back=config.encoder_chunk_look_back,
+        decoder_chunk_look_back=config.decoder_chunk_look_back,
+    )
+    if not result:
+        return ""
+    return str(result[0].get("text", ""))
 
 
 def run_file(config: StreamConfig, path: str) -> None:
@@ -45,13 +56,16 @@ def run_file(config: StreamConfig, path: str) -> None:
 
 
 def run_microphone(config: StreamConfig, input_device: int | str | None, max_runtime_sec: float | None) -> None:
+    display = PlainDisplay(show_partials=not (config.punctuate or config.speaker_labels))
+    current_text = ""
     for delta, final in stream_microphone(config, input_device, max_runtime_sec):
         if delta:
-            print(delta, end="", flush=True)
-        if final and final.speaker:
-            print()
-            print(final.format())
-    print()
+            current_text += delta
+            display.on_partial(delta, current_text)
+        if final:
+            current_text = ""
+            display.on_final(final)
+    display.on_stop()
 
 
 __all__ = [
@@ -81,4 +95,3 @@ __all__ = [
     "run_microphone",
     "transcribe_chunks",
 ]
-

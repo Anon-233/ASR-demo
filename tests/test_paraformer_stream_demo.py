@@ -6,8 +6,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from streaming_asr.pipeline import AsrPipeline, StreamConfig, UtteranceSegmenter
-from streaming_asr.wrappers.speaker import cosine_similarity
+from streaming_asr.pipeline import AsrPipeline, FinalTranscript, StreamConfig, UtteranceSegmenter, transcribe_chunks
+from streaming_asr.tui import PlainDisplay
+from streaming_asr.wrappers.speaker import SpeakerWrapper, cosine_similarity
 from streaming_asr_demo import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_MODEL_DIR,
@@ -16,6 +17,7 @@ from streaming_asr_demo import (
     apply_proxy,
     chunk_stride_samples,
     ensure_model_path,
+    generate_text,
     iter_audio_chunks,
     normalize_proxy,
     resolve_device,
@@ -145,10 +147,69 @@ def test_pipeline_flushes_asr_before_finalizing_utterance_boundary() -> None:
     pipeline = AsrPipeline(config, asr=asr)
 
     _, first_final = pipeline.process_chunk(np.ones(3, dtype=np.float32))
-    _, second_final = pipeline.process_chunk(np.zeros(2, dtype=np.float32))
+    second_delta, second_final = pipeline.process_chunk(np.zeros(2, dtype=np.float32))
 
     assert first_final is None
     assert second_final is not None
+    assert second_delta == "行"
     assert second_final.raw_text == "下一行"
     assert asr.calls == [False, False, True]
     assert asr.reset_called is True
+
+
+def test_plain_display_with_postprocessing_prints_only_final(capsys) -> None:
+    display = PlainDisplay(show_partials=False)
+
+    display.on_partial("你好", "你好")
+    display.on_final(FinalTranscript(text="你好。", raw_text="你好", speaker="speaker0"))
+
+    assert capsys.readouterr().out == "[speaker0] 你好。\n"
+
+
+def test_transcribe_chunks_uses_supplied_model() -> None:
+    class SuppliedAsr:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def transcribe_chunk(self, chunk, is_final: bool = False) -> str:
+            del chunk, is_final
+            self.calls += 1
+            return "你好"
+
+    model = SuppliedAsr()
+    config = StreamConfig(model="must-not-load", device="cpu")
+
+    assert transcribe_chunks(model, [np.ones(4, dtype=np.float32)], config) == "你好"
+    assert model.calls == 1
+
+
+def test_compat_generate_text_uses_supplied_cache() -> None:
+    class UnderlyingModel:
+        def __init__(self) -> None:
+            self.cache = None
+
+        def generate(self, **kwargs):
+            self.cache = kwargs["cache"]
+            return [{"text": "你好"}]
+
+    class WrappedModel:
+        def __init__(self) -> None:
+            self.model = UnderlyingModel()
+
+    model = WrappedModel()
+    cache: dict = {}
+    config = StreamConfig(model="unused", device="cpu")
+
+    assert generate_text(model, np.ones(4, dtype=np.float32), cache, True, config) == "你好"
+    assert model.model.cache is cache
+
+
+def test_speaker_wrapper_returns_unknown_when_embedding_is_missing() -> None:
+    class MissingEmbeddingModel:
+        def generate(self, input):
+            del input
+            return [{}]
+
+    speaker = SpeakerWrapper(model=MissingEmbeddingModel())
+
+    assert speaker.identify(np.ones(1600, dtype=np.float32)) == "unknown"

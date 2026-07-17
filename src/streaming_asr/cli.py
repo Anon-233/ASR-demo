@@ -83,7 +83,7 @@ def main() -> None:
             print(transcript.format())
         return
 
-    display = BasicTuiDisplay() if args.tui else PlainDisplay()
+    display = BasicTuiDisplay() if args.tui else PlainDisplay(show_partials=not (config.punctuate or config.speaker_labels))
     stride = chunk_stride_samples(config.resolved_chunk_size)
     display.on_start(config, stride)
 

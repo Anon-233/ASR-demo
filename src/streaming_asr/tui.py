@@ -6,6 +6,9 @@ from streaming_asr.pipeline import FinalTranscript, StreamConfig
 
 
 class PlainDisplay:
+    def __init__(self, show_partials: bool = True) -> None:
+        self.show_partials = show_partials
+
     def on_start(self, config: StreamConfig, stride: int) -> None:
         print("Starting FunASR paraformer-zh-streaming. Press Ctrl+C to stop.")
         print(f"Model: {config.model} | Device: {config.device} | Chunk: {stride} samples")
@@ -20,16 +23,12 @@ class PlainDisplay:
 
     def on_partial(self, delta: str, current_text: str) -> None:
         del current_text
-        if delta:
+        if self.show_partials and delta:
             print(delta, end="", flush=True)
 
     def on_final(self, transcript: FinalTranscript) -> None:
-        if transcript.speaker:
-            print()
+        if not self.show_partials:
             print(transcript.format(), flush=True)
-        elif transcript.text != transcript.raw_text:
-            print()
-            print(transcript.text, flush=True)
 
     def on_stop(self) -> None:
         print()
@@ -61,4 +60,3 @@ class BasicTuiDisplay:
     def on_stop(self) -> None:
         sys.stdout.write("\r\x1b[K")
         sys.stdout.flush()
-
