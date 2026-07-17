@@ -11,7 +11,7 @@ class PlainDisplay:
 
     def on_start(self, config: StreamConfig, stride: int) -> None:
         print("Starting FunASR paraformer-zh-streaming. Press Ctrl+C to stop.")
-        print(f"Model: {config.model} | Device: {config.device} | Chunk: {stride} samples")
+        print(f"Model: {config.model} | Device: {config.device} | ASR chunk: {stride} samples | Audio block: {config.audio_block_ms} ms")
         if config.punctuate or config.speaker_labels:
             enabled = []
             if config.punctuate:
@@ -30,6 +30,10 @@ class PlainDisplay:
         if not self.show_partials:
             print(transcript.format(), flush=True)
 
+    def on_boundary(self) -> None:
+        if self.show_partials:
+            print(flush=True)
+
     def on_stop(self) -> None:
         print()
 
@@ -40,7 +44,10 @@ class BasicTuiDisplay:
 
     def on_start(self, config: StreamConfig, stride: int) -> None:
         print("ASR Stream TUI")
-        print(f"device={config.device} chunk={stride} samples punctuate={config.punctuate} speaker={config.speaker_labels}")
+        print(
+            f"device={config.device} asr_chunk={stride} samples audio_block={config.audio_block_ms} ms "
+            f"punctuate={config.punctuate} speaker={config.speaker_labels}"
+        )
         print("Press Ctrl+C to stop.")
         print()
 
@@ -56,6 +63,11 @@ class BasicTuiDisplay:
         self.current_text = ""
         sys.stdout.write("\r\x1b[K")
         print(transcript.format(), flush=True)
+
+    def on_boundary(self) -> None:
+        self.current_text = ""
+        sys.stdout.write("\r\x1b[K")
+        sys.stdout.flush()
 
     def on_stop(self) -> None:
         sys.stdout.write("\r\x1b[K")

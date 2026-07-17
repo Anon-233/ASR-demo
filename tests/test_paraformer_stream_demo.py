@@ -2,11 +2,22 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
-from streaming_asr.pipeline import AsrPipeline, FinalTranscript, StreamConfig, UtteranceSegmenter, transcribe_chunks
+from streaming_asr.pipeline import (
+    AsrPipeline,
+    AudioActivityTracker,
+    FinalTranscript,
+    StreamConfig,
+    UtteranceSegmenter,
+    stream_microphone,
+    transcribe_chunks,
+)
+from streaming_asr.postprocessing import AsyncFinalizer
 from streaming_asr.tui import PlainDisplay
 from streaming_asr.wrappers.speaker import SpeakerWrapper, cosine_similarity
 from streaming_asr_demo import (
@@ -66,6 +77,21 @@ def test_default_chunk_stride_is_600ms_at_16khz() -> None:
     assert chunk_stride_samples(DEFAULT_CHUNK_SIZE) == 9_600
 
 
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"sample_rate": 0}, "sample_rate"),
+        ({"vad_rms": -0.1}, "vad_rms"),
+        ({"silence_sec": 0}, "silence_sec"),
+        ({"max_utterance_sec": 0}, "max_utterance_sec"),
+        ({"audio_block_ms": 0}, "audio_block_ms"),
+    ],
+)
+def test_stream_config_rejects_invalid_timing_values(overrides, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        StreamConfig(model="unused", device="cpu", **overrides)
+
+
 def test_normalize_proxy_defaults_to_socks5h() -> None:
     assert normalize_proxy("127.0.0.1:10808") == "socks5h://127.0.0.1:10808"
 
@@ -117,6 +143,37 @@ def test_utterance_segmenter_finalizes_after_silence() -> None:
     assert segment is not None
     assert segment.text == "你好"
     assert segment.audio.shape == (5,)
+
+
+def test_text_delta_does_not_reset_audio_silence_timer() -> None:
+    segmenter = UtteranceSegmenter(sample_rate=10, vad_rms=0.5, silence_sec=0.2, max_utterance_sec=10)
+
+    assert segmenter.accept(np.ones(3, dtype=np.float32), "你") is None
+    assert segmenter.accept(np.zeros(1, dtype=np.float32), "好") is None
+    segment = segmenter.accept(np.zeros(1, dtype=np.float32), "")
+
+    assert segment is not None
+    assert segment.text == "你好"
+
+
+def test_utterance_segmenter_detects_short_speech_and_trailing_silence() -> None:
+    segmenter = UtteranceSegmenter(sample_rate=100, vad_rms=0.5, silence_sec=0.08, max_utterance_sec=10)
+    chunk = np.concatenate((np.ones(2, dtype=np.float32), np.zeros(8, dtype=np.float32)))
+
+    segment = segmenter.accept(chunk, "你好")
+
+    assert segment is not None
+    assert segment.text == "你好"
+
+
+def test_audio_activity_tracker_honors_silence_threshold_at_capture_resolution() -> None:
+    tracker = AudioActivityTracker(sample_rate=10, vad_rms=0.5, silence_sec=0.8, max_utterance_sec=10)
+
+    assert tracker.observe(np.ones(1, dtype=np.float32)) is False
+    for _ in range(7):
+        assert tracker.observe(np.zeros(1, dtype=np.float32)) is False
+
+    assert tracker.observe(np.zeros(1, dtype=np.float32)) is True
 
 
 def test_pipeline_flushes_asr_before_finalizing_utterance_boundary() -> None:
@@ -213,3 +270,83 @@ def test_speaker_wrapper_returns_unknown_when_embedding_is_missing() -> None:
     speaker = SpeakerWrapper(model=MissingEmbeddingModel())
 
     assert speaker.identify(np.ones(1600, dtype=np.float32)) == "unknown"
+
+
+def test_async_finalizer_is_non_blocking_and_preserves_order() -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def finalize(segment):
+        started.set()
+        assert release.wait(timeout=1)
+        return FinalTranscript(text=segment.text, raw_text=segment.text)
+
+    finalizer = AsyncFinalizer(finalize)
+    first = SimpleNamespace(text="第一句")
+    second = SimpleNamespace(text="第二句")
+
+    finalizer.submit(first)
+    assert started.wait(timeout=1)
+    finalizer.submit(second)
+    assert finalizer.drain_ready() == []
+
+    release.set()
+    results = finalizer.close()
+
+    assert [result.text for result in results] == ["第一句", "第二句"]
+
+
+def test_microphone_uses_small_capture_blocks_and_finalizes_at_silence_threshold(monkeypatch) -> None:
+    callbacks: list[int] = []
+
+    class InputStream:
+        def __init__(self, *, blocksize: int, callback, **kwargs) -> None:
+            del kwargs
+            callbacks.append(blocksize)
+            self.callback = callback
+            self.blocksize = blocksize
+
+        def __enter__(self):
+            frames = [np.ones((self.blocksize, 1), dtype=np.float32)]
+            frames.extend(np.zeros((self.blocksize, 1), dtype=np.float32) for _ in range(8))
+            for frame in frames:
+                self.callback(frame, self.blocksize, None, None)
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback) -> None:
+            del exc_type, exc_value, traceback
+
+    class Recognizer:
+        def __init__(self) -> None:
+            self.calls: list[tuple[int, bool]] = []
+
+        def transcribe_chunk(self, chunk, is_final: bool = False) -> str:
+            self.calls.append((len(chunk), is_final))
+            return "你好" if is_final else ""
+
+        def reset(self) -> None:
+            pass
+
+    recognizer = Recognizer()
+    config = StreamConfig(
+        model="unused",
+        device="cpu",
+        sample_rate=16_000,
+        vad_rms=0.5,
+        silence_sec=0.8,
+        max_utterance_sec=10,
+    )
+    pipeline = AsrPipeline(config, recognizer=recognizer)
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(InputStream=InputStream))
+    monkeypatch.setattr("streaming_asr.factory.build_pipeline", lambda supplied_config: pipeline)
+
+    updates = stream_microphone(config, input_device=None, max_runtime_sec=None)
+    first = next(updates)
+    second = next(updates)
+    updates.close()
+
+    assert callbacks == [1_600]
+    assert first.utterance_boundary is False
+    assert second.delta == "你好"
+    assert second.utterance_boundary is True
+    assert recognizer.calls == [(9_600, False), (9_600, True)]

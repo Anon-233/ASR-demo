@@ -98,6 +98,14 @@ At 16 kHz, 9600 samples is 600 ms. You can adjust it with:
 uv run asr-stream --chunk-size 0,10,5 --encoder-look-back 4 --decoder-look-back 1
 ```
 
+Microphone capture and VAD use smaller 100 ms blocks while the recognizer still receives its required 600 ms chunks. This lets the default 0.8 second silence threshold finalize near 0.8 seconds instead of rounding it to the next ASR chunk. The capture resolution can be adjusted independently:
+
+```bash
+uv run asr-stream --audio-block-ms 100 --silence-sec 0.8
+```
+
+Punctuation and speaker identification run on a single background worker in utterance order, so those models do not block consumption of microphone audio. If inference still falls behind far enough to overflow the bounded audio queue, the CLI reports the number of dropped input blocks instead of failing silently.
+
 ## Architecture
 
 The code is split by responsibility:
@@ -108,6 +116,7 @@ src/streaming_asr/interfaces.py       model adapter protocols used by the pipeli
 src/streaming_asr/factory.py          concrete wrapper construction and dependency injection
 src/streaming_asr/model_repository.py project-local model resolution and download validation
 src/streaming_asr/pipeline.py         streaming ASR, utterance segmentation, post-processing orchestration
+src/streaming_asr/postprocessing.py   ordered asynchronous final transcript processing
 src/streaming_asr/tui.py              plain output and basic terminal UI display
 src/streaming_asr/wrappers/asr.py     streaming ASR model wrapper
 src/streaming_asr/wrappers/punctuation.py

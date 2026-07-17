@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vad-rms", type=float, default=0.015, help="RMS threshold used by the simple utterance segmenter")
     parser.add_argument("--silence-sec", type=float, default=0.8, help="Finalize an utterance after this much silence")
     parser.add_argument("--max-utterance-sec", type=float, default=12.0, help="Finalize an utterance after this duration even without silence")
+    parser.add_argument("--audio-block-ms", type=int, default=100, help="Microphone/VAD block duration in milliseconds. Default: 100")
     parser.add_argument("--tui", action="store_true", help="Use the basic terminal UI with a live partial line and finalized utterance list")
     return parser
 
@@ -64,6 +65,7 @@ def config_from_args(args: argparse.Namespace) -> StreamConfig:
         vad_rms=args.vad_rms,
         silence_sec=args.silence_sec,
         max_utterance_sec=args.max_utterance_sec,
+        audio_block_ms=args.audio_block_ms,
     )
 
 
@@ -88,13 +90,15 @@ def main() -> None:
     display.on_start(config, stride)
 
     current_text = ""
-    for delta, final in stream_microphone(config, parse_input_device(args.input_device), args.max_runtime_sec):
-        if delta:
-            current_text += delta
-            display.on_partial(delta, current_text)
-        if final:
+    for update in stream_microphone(config, parse_input_device(args.input_device), args.max_runtime_sec):
+        if update.delta:
+            current_text += update.delta
+            display.on_partial(update.delta, current_text)
+        if update.utterance_boundary:
             current_text = ""
-            display.on_final(final)
+            display.on_boundary()
+        if update.final:
+            display.on_final(update.final)
 
     display.on_stop()
 

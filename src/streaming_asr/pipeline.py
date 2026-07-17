@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Protocol
+from typing import Iterable, Iterator, Protocol
 
 import numpy as np
 
@@ -26,6 +26,17 @@ class StreamConfig:
     vad_rms: float = 0.015
     silence_sec: float = 0.8
     max_utterance_sec: float = 12.0
+    audio_block_ms: int = 100
+
+    def __post_init__(self) -> None:
+        if self.sample_rate <= 0:
+            raise ValueError("sample_rate must be positive")
+        if self.vad_rms < 0:
+            raise ValueError("vad_rms must be non-negative")
+        if self.silence_sec <= 0 or self.max_utterance_sec <= 0:
+            raise ValueError("silence_sec and max_utterance_sec must be positive")
+        if self.audio_block_ms <= 0:
+            raise ValueError("audio_block_ms must be positive")
 
     @property
     def resolved_chunk_size(self) -> list[int]:
@@ -44,10 +55,24 @@ class FinalTranscript:
         return self.text
 
 
+@dataclass(frozen=True)
+class StreamUpdate:
+    delta: str = ""
+    final: FinalTranscript | None = None
+    utterance_boundary: bool = False
+
+    def __iter__(self) -> Iterator[str | FinalTranscript | None]:
+        # Preserve two-value unpacking for compatibility with the original API.
+        yield self.delta
+        yield self.final
+
+
 class TranscriptSink(Protocol):
     def on_start(self, config: StreamConfig, stride: int) -> None: ...
 
     def on_partial(self, delta: str, current_text: str) -> None: ...
+
+    def on_boundary(self) -> None: ...
 
     def on_final(self, transcript: FinalTranscript) -> None: ...
 
@@ -60,10 +85,52 @@ class UtteranceSegment:
     audio: np.ndarray
 
 
+def _audio_activity(chunk: np.ndarray, window_samples: int, vad_rms: float) -> tuple[bool, int]:
+    last_speech_end = 0
+    for start in range(0, len(chunk), window_samples):
+        end = min(start + window_samples, len(chunk))
+        if rms(chunk[start:end]) >= vad_rms:
+            last_speech_end = end
+    if last_speech_end == 0:
+        return False, len(chunk)
+    return True, len(chunk) - last_speech_end
+
+
+class AudioActivityTracker:
+    def __init__(self, sample_rate: int, vad_rms: float, silence_sec: float, max_utterance_sec: float) -> None:
+        self.vad_rms = vad_rms
+        self.window_samples = max(1, round(0.02 * sample_rate))
+        self.silence_samples_limit = int(silence_sec * sample_rate)
+        self.max_samples = int(max_utterance_sec * sample_rate)
+        self.reset()
+
+    def reset(self) -> None:
+        self.active = False
+        self.silence_samples = 0
+        self.total_samples = 0
+
+    def activate(self) -> None:
+        self.active = True
+
+    def observe(self, chunk: np.ndarray) -> bool:
+        chunk = np.asarray(chunk, dtype=np.float32).reshape(-1)
+        audio_has_speech, trailing_silence = _audio_activity(chunk, self.window_samples, self.vad_rms)
+        if not self.active and not audio_has_speech:
+            return False
+        self.active = True
+        self.total_samples += len(chunk)
+        if audio_has_speech:
+            self.silence_samples = trailing_silence
+        else:
+            self.silence_samples += len(chunk)
+        return self.silence_samples >= self.silence_samples_limit or self.total_samples >= self.max_samples
+
+
 class UtteranceSegmenter:
     def __init__(self, sample_rate: int, vad_rms: float, silence_sec: float, max_utterance_sec: float) -> None:
         self.sample_rate = sample_rate
         self.vad_rms = vad_rms
+        self.vad_window_samples = max(1, round(0.02 * sample_rate))
         self.silence_samples_limit = int(silence_sec * sample_rate)
         self.max_samples = int(max_utterance_sec * sample_rate)
         self.reset()
@@ -77,7 +144,8 @@ class UtteranceSegmenter:
 
     def accept(self, chunk: np.ndarray, delta: str) -> UtteranceSegment | None:
         chunk = np.asarray(chunk, dtype=np.float32).reshape(-1)
-        speech_like = bool(delta.strip()) or rms(chunk) >= self.vad_rms
+        audio_has_speech, trailing_silence = _audio_activity(chunk, self.vad_window_samples, self.vad_rms)
+        speech_like = bool(delta.strip()) or audio_has_speech
 
         if not self.active and speech_like:
             self.active = True
@@ -90,8 +158,8 @@ class UtteranceSegmenter:
         if delta:
             self.text += delta
 
-        if speech_like:
-            self.silence_samples = 0
+        if audio_has_speech:
+            self.silence_samples = trailing_silence
         else:
             self.silence_samples += len(chunk)
 
@@ -135,16 +203,27 @@ class AsrPipeline:
         )
 
     def process_chunk(self, chunk: np.ndarray, is_final: bool = False) -> tuple[str, FinalTranscript | None]:
+        delta, segment = self.recognize_chunk(chunk, is_final=is_final)
+        final = self.finalize_segment(segment) if segment else None
+        return delta, final
+
+    def recognize_chunk(
+        self,
+        chunk: np.ndarray,
+        is_final: bool = False,
+        segment_audio: np.ndarray | None = None,
+    ) -> tuple[str, UtteranceSegment | None]:
         text = self.asr.transcribe_chunk(chunk, is_final=is_final)
         delta, self.previous_asr_text = append_delta(self.previous_asr_text, text)
-        segment = self.segmenter.accept(chunk, delta)
+        observed_audio = chunk if segment_audio is None else segment_audio
+        segment = self.segmenter.accept(observed_audio, delta)
         if segment and not is_final:
             segment, boundary_delta = self._flush_asr_boundary(chunk, segment)
             delta += boundary_delta
         if is_final:
             segment = self.segmenter.flush() or segment
-        final = self._finalize_segment(segment) if segment else None
-        return delta, final
+            self._reset_asr_stream()
+        return delta, segment
 
     def flush(self, stride: int) -> FinalTranscript | None:
         final_chunk = np.zeros(stride, dtype=np.float32)
@@ -162,10 +241,12 @@ class AsrPipeline:
         if not finals:
             segment = self.segmenter.flush()
             if segment:
-                finals.append(self._finalize_segment(segment))
+                final = self.finalize_segment(segment)
+                if final:
+                    finals.append(final)
         return finals
 
-    def _finalize_segment(self, segment: UtteranceSegment | None) -> FinalTranscript | None:
+    def finalize_segment(self, segment: UtteranceSegment | None) -> FinalTranscript | None:
         if segment is None:
             return None
 
@@ -226,20 +307,34 @@ def run_file_pipeline(config: StreamConfig, path: str) -> list[FinalTranscript]:
     return build_pipeline(config).transcribe_file(audio)
 
 
-def stream_microphone(config: StreamConfig, input_device: int | str | None, max_runtime_sec: float | None) -> Iterable[tuple[str, FinalTranscript | None]]:
+def stream_microphone(config: StreamConfig, input_device: int | str | None, max_runtime_sec: float | None) -> Iterable[StreamUpdate]:
     import queue
     import sys
+    import threading
     import time
 
     import sounddevice as sd
     from streaming_asr.factory import build_pipeline
+    from streaming_asr.postprocessing import AsyncFinalizer
 
     pipeline = build_pipeline(config)
     stride = chunk_stride_samples(config.resolved_chunk_size)
-    audio_queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=32)
+    block_samples = min(stride, max(1, round(config.sample_rate * config.audio_block_ms / 1000)))
+    audio_queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=128)
     started_at = time.time()
+    dropped_chunks = 0
+    dropped_lock = threading.Lock()
+    finalizer = AsyncFinalizer(pipeline.finalize_segment) if pipeline.punctuation or pipeline.speaker else None
+    activity = AudioActivityTracker(
+        sample_rate=config.sample_rate,
+        vad_rms=config.vad_rms,
+        silence_sec=config.silence_sec,
+        max_utterance_sec=config.max_utterance_sec,
+    )
+    pending_audio = np.array([], dtype=np.float32)
 
     def callback(indata, frames, time_info, status) -> None:
+        nonlocal dropped_chunks
         del frames, time_info
         if status:
             print(f"\n[audio] {status}", file=sys.stderr)
@@ -251,30 +346,92 @@ def stream_microphone(config: StreamConfig, input_device: int | str | None, max_
                 audio_queue.get_nowait()
             except queue.Empty:
                 pass
-            audio_queue.put_nowait(audio)
+            try:
+                audio_queue.put_nowait(audio)
+            except queue.Full:
+                pass
+            with dropped_lock:
+                dropped_chunks += 1
 
-    with sd.InputStream(
-        samplerate=config.sample_rate,
-        channels=1,
-        dtype="float32",
-        blocksize=stride,
-        device=input_device,
-        callback=callback,
-    ):
-        try:
-            while True:
-                if max_runtime_sec is not None and time.time() - started_at >= max_runtime_sec:
-                    break
+    def report_dropped_chunks() -> None:
+        nonlocal dropped_chunks
+        with dropped_lock:
+            count = dropped_chunks
+            dropped_chunks = 0
+        if count:
+            print(f"\n[audio] dropped {count} input block(s); transcription may be incomplete", file=sys.stderr)
 
-                try:
-                    chunk = audio_queue.get(timeout=0.2)
-                except queue.Empty:
-                    continue
+    def submit_segment(segment: UtteranceSegment | None) -> FinalTranscript | None:
+        if segment is None:
+            return None
+        if finalizer is not None:
+            finalizer.submit(segment)
+            return None
+        return pipeline.finalize_segment(segment)
 
-                yield pipeline.process_chunk(chunk, is_final=False)
-        except KeyboardInterrupt:
-            pass
+    def process_audio(audio: np.ndarray, is_final: bool, boundary: bool) -> list[StreamUpdate]:
+        if len(audio) > stride:
+            raise ValueError(f"Audio block exceeds ASR stride: {len(audio)} > {stride}")
+        asr_audio = np.pad(audio, (0, stride - len(audio))) if len(audio) < stride else audio
+        delta, segment = pipeline.recognize_chunk(asr_audio, is_final=is_final, segment_audio=audio)
+        if delta and not activity.active:
+            activity.activate()
+        update_boundary = boundary or segment is not None
+        updates = [StreamUpdate(delta=delta, final=submit_segment(segment), utterance_boundary=update_boundary)]
+        if finalizer is not None:
+            updates.extend(StreamUpdate(final=ready) for ready in finalizer.drain_ready())
+        return updates
 
-    final = pipeline.flush(stride)
-    if final:
-        yield "", final
+    try:
+        with sd.InputStream(
+            samplerate=config.sample_rate,
+            channels=1,
+            dtype="float32",
+            blocksize=block_samples,
+            device=input_device,
+            callback=callback,
+        ):
+            try:
+                while True:
+                    if max_runtime_sec is not None and time.time() - started_at >= max_runtime_sec:
+                        break
+
+                    try:
+                        chunk = audio_queue.get(timeout=0.2)
+                    except queue.Empty:
+                        report_dropped_chunks()
+                        if finalizer is not None:
+                            for ready in finalizer.drain_ready():
+                                yield StreamUpdate(final=ready)
+                        continue
+
+                    report_dropped_chunks()
+                    pending_audio = np.concatenate((pending_audio, chunk))
+                    boundary = activity.observe(chunk)
+                    if boundary:
+                        while len(pending_audio) > stride:
+                            for update in process_audio(pending_audio[:stride], is_final=False, boundary=False):
+                                yield update
+                            pending_audio = pending_audio[stride:]
+                        for update in process_audio(pending_audio, is_final=True, boundary=True):
+                            yield update
+                        pending_audio = np.array([], dtype=np.float32)
+                        activity.reset()
+                    elif len(pending_audio) >= stride:
+                        asr_audio = pending_audio[:stride]
+                        pending_audio = pending_audio[stride:]
+                        for update in process_audio(asr_audio, is_final=False, boundary=False):
+                            yield update
+                            if update.utterance_boundary:
+                                activity.reset()
+            except KeyboardInterrupt:
+                pass
+
+        for update in process_audio(pending_audio, is_final=True, boundary=activity.active):
+            yield update
+        if finalizer is not None:
+            for ready in finalizer.close():
+                yield StreamUpdate(final=ready)
+    finally:
+        if finalizer is not None:
+            finalizer.close()
