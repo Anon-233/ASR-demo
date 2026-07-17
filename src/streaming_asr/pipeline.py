@@ -6,8 +6,8 @@ from typing import Iterable, Protocol
 import numpy as np
 
 from streaming_asr.constants import DEFAULT_CHUNK_SIZE, DEFAULT_SAMPLE_RATE
+from streaming_asr.interfaces import PunctuationRestorer, SpeakerIdentifier, StreamingRecognizer
 from streaming_asr.utils import append_delta, chunk_stride_samples, iter_audio_chunks, rms
-from streaming_asr.wrappers import PunctuationWrapper, SpeakerWrapper, StreamingAsrWrapper
 
 
 @dataclass(frozen=True)
@@ -118,24 +118,14 @@ class AsrPipeline:
     def __init__(
         self,
         config: StreamConfig,
-        asr: StreamingAsrWrapper | None = None,
-        punctuation: PunctuationWrapper | None = None,
-        speaker: SpeakerWrapper | None = None,
+        recognizer: StreamingRecognizer,
+        punctuation: PunctuationRestorer | None = None,
+        speaker: SpeakerIdentifier | None = None,
     ) -> None:
         self.config = config
-        self.asr = asr or StreamingAsrWrapper(
-            model_path=config.model,
-            device=config.device,
-            chunk_size=config.resolved_chunk_size,
-            encoder_chunk_look_back=config.encoder_chunk_look_back,
-            decoder_chunk_look_back=config.decoder_chunk_look_back,
-        )
-        self.punctuation = punctuation if punctuation is not None else (
-            PunctuationWrapper(config.punc_model, config.device) if config.punctuate else None
-        )
-        self.speaker = speaker if speaker is not None else (
-            SpeakerWrapper(config.speaker_model, config.device, config.speaker_threshold) if config.speaker_labels else None
-        )
+        self.asr = recognizer
+        self.punctuation = punctuation
+        self.speaker = speaker
         self.previous_asr_text = ""
         self.segmenter = UtteranceSegmenter(
             sample_rate=config.sample_rate,
@@ -225,6 +215,7 @@ def transcribe_chunks(model, chunks: list[np.ndarray], config: StreamConfig) -> 
 
 def run_file_pipeline(config: StreamConfig, path: str) -> list[FinalTranscript]:
     import soundfile as sf
+    from streaming_asr.factory import build_pipeline
 
     audio, sample_rate = sf.read(path, dtype="float32")
     if audio.ndim > 1:
@@ -232,7 +223,7 @@ def run_file_pipeline(config: StreamConfig, path: str) -> list[FinalTranscript]:
     if sample_rate != config.sample_rate:
         raise ValueError(f"Expected {config.sample_rate} Hz audio, got {sample_rate} Hz. Please resample first.")
 
-    return AsrPipeline(config).transcribe_file(audio)
+    return build_pipeline(config).transcribe_file(audio)
 
 
 def stream_microphone(config: StreamConfig, input_device: int | str | None, max_runtime_sec: float | None) -> Iterable[tuple[str, FinalTranscript | None]]:
@@ -241,8 +232,9 @@ def stream_microphone(config: StreamConfig, input_device: int | str | None, max_
     import time
 
     import sounddevice as sd
+    from streaming_asr.factory import build_pipeline
 
-    pipeline = AsrPipeline(config)
+    pipeline = build_pipeline(config)
     stride = chunk_stride_samples(config.resolved_chunk_size)
     audio_queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=32)
     started_at = time.time()

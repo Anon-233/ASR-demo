@@ -144,7 +144,7 @@ def test_pipeline_flushes_asr_before_finalizing_utterance_boundary() -> None:
         silence_sec=0.2,
         max_utterance_sec=10,
     )
-    pipeline = AsrPipeline(config, asr=asr)
+    pipeline = AsrPipeline(config, recognizer=asr)
 
     _, first_final = pipeline.process_chunk(np.ones(3, dtype=np.float32))
     second_delta, second_final = pipeline.process_chunk(np.zeros(2, dtype=np.float32))

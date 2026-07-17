@@ -18,7 +18,9 @@ models/ct-punc
 models/cam++
 ```
 
-If a default model directory does not exist, the script downloads the corresponding model into that project-local path. The ASR model's 220M parameter count does not mean a 220MB checkpoint: the downloaded float32 `model.pt` is about 881MB, which is expected for roughly 220M parameters.
+If a model directory is missing or incomplete, the script downloads or resumes it under the project-local `models/` directory. Arbitrary ModelScope IDs are stored under `models/external/`; set `ASR_MODEL_ROOT` only when you intentionally want a different model root. A directory is considered complete when it contains `config.yaml` and at least one supported weight file.
+
+The ASR model's 220M parameter count does not mean a 220MB checkpoint: the downloaded float32 `model.pt` is about 881MB, which is expected for roughly 220M parameters.
 
 The current default wrappers use FunASR `paraformer-zh-streaming` for ASR, `ct-punc` for punctuation, and `cam++` embeddings for speaker labels. The wrapper classes are isolated under `src/streaming_asr/wrappers/` so these models can be replaced later without rewriting the CLI or pipeline.
 
@@ -102,11 +104,16 @@ The code is split by responsibility:
 
 ```text
 src/streaming_asr/cli.py              CLI argument parsing and command dispatch
+src/streaming_asr/interfaces.py       model adapter protocols used by the pipeline
+src/streaming_asr/factory.py          concrete wrapper construction and dependency injection
+src/streaming_asr/model_repository.py project-local model resolution and download validation
 src/streaming_asr/pipeline.py         streaming ASR, utterance segmentation, post-processing orchestration
 src/streaming_asr/tui.py              plain output and basic terminal UI display
 src/streaming_asr/wrappers/asr.py     streaming ASR model wrapper
 src/streaming_asr/wrappers/punctuation.py
 src/streaming_asr/wrappers/speaker.py
 ```
+
+`AsrPipeline` depends only on the protocols in `interfaces.py`; replacing a model implementation is isolated to a wrapper and the composition in `factory.py`.
 
 `src/paraformer_stream_demo.py` and `src/streaming_asr_demo.py` are compatibility shims; new code should import from `streaming_asr`.

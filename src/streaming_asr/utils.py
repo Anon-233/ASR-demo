@@ -5,19 +5,11 @@ import contextlib
 import io
 import logging
 import os
-from pathlib import Path
 from typing import Iterable
 
 import numpy as np
 
-from streaming_asr.constants import (
-    DEFAULT_ASR_MODEL_DIR,
-    DEFAULT_ASR_REMOTE_MODEL,
-    DEFAULT_PUNC_MODEL_DIR,
-    DEFAULT_PUNC_REMOTE_MODEL,
-    DEFAULT_SPEAKER_MODEL_DIR,
-    DEFAULT_SPEAKER_REMOTE_MODEL,
-)
+from streaming_asr.model_repository import ModelRepository
 
 
 def normalize_proxy(value: str) -> str:
@@ -92,32 +84,8 @@ def resolve_device(device: str) -> str:
     return "cpu"
 
 
-def ensure_model_path(model: str, remote_model: str | None = None, local_dir: Path | None = None) -> str:
-    model_path = Path(model)
-    if model_path.exists():
-        return str(model_path)
-
-    if remote_model is None or local_dir is None:
-        remote_model, local_dir = default_remote_for_model(model)
-        if remote_model is None or local_dir is None:
-            return model
-
-    if model == str(local_dir):
-        from modelscope import snapshot_download
-
-        local_dir.parent.mkdir(parents=True, exist_ok=True)
-        return snapshot_download(remote_model, local_dir=str(local_dir))
-
-    return model
-
-
-def default_remote_for_model(model: str) -> tuple[str | None, Path | None]:
-    mapping = {
-        str(DEFAULT_ASR_MODEL_DIR): (DEFAULT_ASR_REMOTE_MODEL, DEFAULT_ASR_MODEL_DIR),
-        str(DEFAULT_PUNC_MODEL_DIR): (DEFAULT_PUNC_REMOTE_MODEL, DEFAULT_PUNC_MODEL_DIR),
-        str(DEFAULT_SPEAKER_MODEL_DIR): (DEFAULT_SPEAKER_REMOTE_MODEL, DEFAULT_SPEAKER_MODEL_DIR),
-    }
-    return mapping.get(model, (None, None))
+def ensure_model_path(model: str) -> str:
+    return ModelRepository().resolve(model)
 
 
 def rms(audio: np.ndarray) -> float:
