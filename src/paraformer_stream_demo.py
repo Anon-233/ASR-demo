@@ -58,13 +58,15 @@ def run_file(config: StreamConfig, path: str) -> None:
 def run_microphone(config: StreamConfig, input_device: int | str | None, max_runtime_sec: float | None) -> None:
     display = PlainDisplay(show_partials=not (config.punctuate or config.speaker_labels))
     current_text = ""
-    for delta, final in stream_microphone(config, input_device, max_runtime_sec):
-        if delta:
-            current_text += delta
-            display.on_partial(delta, current_text)
-        if final:
+    for update in stream_microphone(config, input_device, max_runtime_sec):
+        if update.delta:
+            current_text += update.delta
+            display.on_partial(update.delta, current_text)
+        if update.utterance_boundary:
             current_text = ""
-            display.on_final(final)
+            display.on_boundary()
+        if update.final:
+            display.on_final(update.final)
     display.on_stop()
 
 

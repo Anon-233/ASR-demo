@@ -18,7 +18,7 @@ from streaming_asr.pipeline import (
     transcribe_chunks,
 )
 from streaming_asr.postprocessing import AsyncFinalizer
-from streaming_asr.tui import PlainDisplay
+from streaming_asr.tui import BasicTuiDisplay, PlainDisplay
 from streaming_asr.wrappers.speaker import SpeakerWrapper, cosine_similarity
 from streaming_asr_demo import (
     DEFAULT_CHUNK_SIZE,
@@ -221,6 +221,19 @@ def test_plain_display_with_postprocessing_prints_only_final(capsys) -> None:
     display.on_final(FinalTranscript(text="你好。", raw_text="你好", speaker="speaker0"))
 
     assert capsys.readouterr().out == "[speaker0] 你好。\n"
+
+
+def test_tui_redraws_current_partial_when_previous_final_arrives(capsys) -> None:
+    display = BasicTuiDisplay()
+    display.on_partial("第二句", "第二句")
+    capsys.readouterr()
+
+    display.on_final(FinalTranscript(text="第一句。", raw_text="第一句"))
+
+    output = capsys.readouterr().out
+    assert "第一句。\n" in output
+    assert output.endswith("\rpartial: 第二句\x1b[K")
+    assert display.current_text == "第二句"
 
 
 def test_transcribe_chunks_uses_supplied_model() -> None:

@@ -60,9 +60,12 @@ class BasicTuiDisplay:
         sys.stdout.flush()
 
     def on_final(self, transcript: FinalTranscript) -> None:
-        self.current_text = ""
         sys.stdout.write("\r\x1b[K")
         print(transcript.format(), flush=True)
+        if self.current_text:
+            preview = self.current_text[-100:]
+            sys.stdout.write(f"\rpartial: {preview}\x1b[K")
+            sys.stdout.flush()
 
     def on_boundary(self) -> None:
         self.current_text = ""
