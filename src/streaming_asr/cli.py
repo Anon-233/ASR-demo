@@ -6,14 +6,13 @@ from streaming_asr.constants import (
     DEFAULT_ASR_MODEL_DIR,
     DEFAULT_CHUNK_SIZE,
     DEFAULT_DEVICE,
-    DEFAULT_PROXY,
     DEFAULT_PUNC_MODEL_DIR,
     DEFAULT_SAMPLE_RATE,
     DEFAULT_SPEAKER_MODEL_DIR,
 )
 from streaming_asr.pipeline import StreamConfig, run_file_pipeline, stream_microphone
 from streaming_asr.tui import BasicTuiDisplay, PlainDisplay
-from streaming_asr.utils import apply_proxy, chunk_stride_samples, parse_chunk_size, parse_input_device, resolve_device
+from streaming_asr.utils import chunk_stride_samples, parse_chunk_size, parse_input_device, resolve_device
 
 
 def list_devices() -> None:
@@ -34,8 +33,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list-devices", action="store_true", help="List sounddevice audio devices and exit")
     parser.add_argument("--file", default=None, help="Optional 16 kHz mono WAV file to stream through the model instead of using the microphone")
     parser.add_argument("--max-runtime-sec", type=float, default=None, help="Stop microphone mode automatically after N seconds")
-    parser.add_argument("--proxy", default=DEFAULT_PROXY, help=f"Proxy used for model downloads. Default: {DEFAULT_PROXY}")
-    parser.add_argument("--no-proxy", action="store_true", help="Do not set proxy environment variables")
     parser.add_argument("--punctuate", action="store_true", help="Restore punctuation for finalized utterances with ct-punc")
     parser.add_argument("--punc-model", default=str(DEFAULT_PUNC_MODEL_DIR), help=f"Punctuation model path. Default: {DEFAULT_PUNC_MODEL_DIR}")
     parser.add_argument("--speaker-labels", action="store_true", help="Add speaker0/speaker1 labels to finalized utterances with CAM++ embeddings")
@@ -77,7 +74,6 @@ def main() -> None:
         list_devices()
         return
 
-    apply_proxy(None if args.no_proxy else args.proxy)
     config = config_from_args(args)
 
     if args.file:

@@ -4,28 +4,11 @@ import argparse
 import contextlib
 import io
 import logging
-import os
 from typing import Iterable
 
 import numpy as np
 
 from streaming_asr.model_repository import ModelRepository
-
-
-def normalize_proxy(value: str) -> str:
-    if "://" in value:
-        return value
-    return f"socks5h://{value}"
-
-
-def apply_proxy(proxy: str | None) -> None:
-    if proxy is None:
-        return
-
-    normalized = normalize_proxy(proxy)
-    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-        os.environ[key] = normalized
-        os.environ[key.lower()] = normalized
 
 
 def chunk_stride_samples(chunk_size: list[int]) -> int:

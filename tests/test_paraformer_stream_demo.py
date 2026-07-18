@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import sys
 import threading
 from types import SimpleNamespace
@@ -25,12 +24,10 @@ from streaming_asr_demo import (
     DEFAULT_MODEL_DIR,
     DEFAULT_REMOTE_MODEL,
     append_delta,
-    apply_proxy,
     chunk_stride_samples,
     ensure_model_path,
     generate_text,
     iter_audio_chunks,
-    normalize_proxy,
     resolve_device,
 )
 
@@ -90,20 +87,6 @@ def test_default_chunk_stride_is_600ms_at_16khz() -> None:
 def test_stream_config_rejects_invalid_timing_values(overrides, message) -> None:
     with pytest.raises(ValueError, match=message):
         StreamConfig(model="unused", device="cpu", **overrides)
-
-
-def test_normalize_proxy_defaults_to_socks5h() -> None:
-    assert normalize_proxy("127.0.0.1:10808") == "socks5h://127.0.0.1:10808"
-
-
-def test_apply_proxy_sets_uppercase_and_lowercase(monkeypatch) -> None:
-    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-        monkeypatch.delenv(key, raising=False)
-
-    apply_proxy("127.0.0.1:10808")
-
-    assert os.environ["HTTPS_PROXY"] == "socks5h://127.0.0.1:10808"
-    assert os.environ["https_proxy"] == "socks5h://127.0.0.1:10808"
 
 
 def test_append_delta_outputs_only_new_suffix() -> None:
