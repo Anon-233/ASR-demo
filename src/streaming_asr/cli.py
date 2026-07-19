@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 from streaming_asr.constants import (
     DEFAULT_ASR_MODEL_DIR,
@@ -10,15 +11,21 @@ from streaming_asr.constants import (
     DEFAULT_SAMPLE_RATE,
     DEFAULT_SPEAKER_MODEL_DIR,
 )
-from streaming_asr.pipeline import StreamConfig, run_file_pipeline, stream_microphone
+from streaming_asr.events import AudioDropped, SessionError, SessionState, SessionWarning, TranscriptUpdated
+from streaming_asr.microphone import list_input_devices
+from streaming_asr.pipeline import StreamConfig, run_file_pipeline
+from streaming_asr.session import AsrSession
 from streaming_asr.tui import BasicTuiDisplay, PlainDisplay
 from streaming_asr.utils import chunk_stride_samples, parse_chunk_size, parse_input_device, resolve_device
 
 
 def list_devices() -> None:
-    import sounddevice as sd
-
-    print(sd.query_devices())
+    for device in list_input_devices():
+        marker = "*" if device.is_default else " "
+        print(
+            f"{marker} {device.index}: {device.name} "
+            f"({device.input_channels} input channels, {device.default_sample_rate:g} Hz)"
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -86,17 +93,43 @@ def main() -> None:
     display.on_start(config, stride)
 
     current_text = ""
-    for update in stream_microphone(config, parse_input_device(args.input_device), args.max_runtime_sec):
-        if update.delta:
-            current_text += update.delta
-            display.on_partial(update.delta, current_text)
-        if update.utterance_boundary:
-            current_text = ""
-            display.on_boundary()
-        if update.final:
-            display.on_final(update.final)
 
-    display.on_stop()
+    def handle_event(event) -> None:
+        nonlocal current_text
+        if isinstance(event, TranscriptUpdated):
+            update = event.update
+            if update.delta:
+                current_text += update.delta
+                display.on_partial(update.delta, current_text)
+            if update.utterance_boundary:
+                current_text = ""
+                display.on_boundary()
+            if update.final:
+                display.on_final(update.final)
+        elif isinstance(event, AudioDropped):
+            print(f"\n[audio] dropped {event.blocks} input block(s); transcription may be incomplete", file=sys.stderr)
+        elif isinstance(event, SessionWarning):
+            print(f"\n[audio] {event.message}", file=sys.stderr)
+        elif isinstance(event, SessionError):
+            print(f"\n[error] {event.exception_type}: {event.message}", file=sys.stderr)
+
+    session = AsrSession(
+        config,
+        input_device=parse_input_device(args.input_device),
+        max_runtime_sec=args.max_runtime_sec,
+    )
+    session.subscribe(handle_event)
+    session.start()
+    try:
+        while not session.wait(timeout=0.2):
+            pass
+    except KeyboardInterrupt:
+        session.stop()
+        session.wait()
+    finally:
+        display.on_stop()
+    if session.state is SessionState.FAILED:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

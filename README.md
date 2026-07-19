@@ -112,11 +112,14 @@ The code is split by responsibility:
 
 ```text
 src/streaming_asr/cli.py              CLI argument parsing and command dispatch
+src/streaming_asr/events.py           GUI-safe backend event value objects
 src/streaming_asr/interfaces.py       model adapter protocols used by the pipeline
 src/streaming_asr/factory.py          concrete wrapper construction and dependency injection
+src/streaming_asr/microphone.py       cancellable audio capture and structured telemetry
 src/streaming_asr/model_repository.py project-local model resolution and download validation
 src/streaming_asr/pipeline.py         streaming ASR, utterance segmentation, post-processing orchestration
 src/streaming_asr/postprocessing.py   ordered asynchronous final transcript processing
+src/streaming_asr/session.py          model lifecycle, state machine, and event subscriptions
 src/streaming_asr/tui.py              plain output and basic terminal UI display
 src/streaming_asr/wrappers/asr.py     streaming ASR model wrapper
 src/streaming_asr/wrappers/punctuation.py
@@ -124,5 +127,31 @@ src/streaming_asr/wrappers/speaker.py
 ```
 
 `AsrPipeline` depends only on the protocols in `interfaces.py`; replacing a model implementation is isolated to a wrapper and the composition in `factory.py`.
+
+`AsrSession` is the application-facing backend interface used by the CLI and future GUI adapters. It loads models off the caller thread, caches the loaded pipeline across recording restarts, supports cooperative cancellation, and publishes typed events for state, transcripts, audio levels, dropped input, warnings, and errors:
+
+```python
+from streaming_asr import AsrSession, StreamConfig, TranscriptUpdated
+
+session = AsrSession(StreamConfig(model="models/paraformer-zh-streaming", device="mps"))
+
+def handle(event):
+    if isinstance(event, TranscriptUpdated) and event.update.final:
+        print(event.update.final.format())
+
+unsubscribe = session.subscribe(handle)
+session.start()
+
+# Called later by the UI's stop action:
+def stop_recording():
+    session.stop()
+
+# Called during application shutdown:
+session.stop()
+session.wait(timeout=5)
+unsubscribe()
+```
+
+Event listeners are synchronous and may be invoked by either the caller or the backend worker thread. GUI adapters must always marshal events through their framework's queued signal or dispatcher before updating widgets.
 
 `src/paraformer_stream_demo.py` and `src/streaming_asr_demo.py` are compatibility shims; new code should import from `streaming_asr`.
