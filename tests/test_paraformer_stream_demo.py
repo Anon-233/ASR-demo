@@ -219,6 +219,22 @@ def test_tui_redraws_current_partial_when_previous_final_arrives(capsys) -> None
     assert display.current_text == "第二句"
 
 
+def test_tui_keeps_partial_visible_at_boundary_until_final_arrives(capsys) -> None:
+    display = BasicTuiDisplay()
+    display.on_partial("你好", "你好")
+    capsys.readouterr()
+
+    display.on_boundary()
+
+    assert capsys.readouterr().out == ""
+    assert display.current_text == ""
+
+    display.on_final(FinalTranscript(text="你好。", raw_text="你好"))
+
+    output = capsys.readouterr().out
+    assert output == "\r\x1b[K你好。\n"
+
+
 def test_transcribe_chunks_uses_supplied_model() -> None:
     class SuppliedAsr:
         def __init__(self) -> None:

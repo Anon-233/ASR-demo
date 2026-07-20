@@ -69,8 +69,6 @@ class BasicTuiDisplay:
 
     def on_boundary(self) -> None:
         self.current_text = ""
-        sys.stdout.write("\r\x1b[K")
-        sys.stdout.flush()
 
     def on_stop(self) -> None:
         sys.stdout.write("\r\x1b[K")
